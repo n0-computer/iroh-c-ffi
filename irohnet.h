@@ -243,6 +243,28 @@ connection_read_datagram_timeout (
     Vec_uint8_t * data,
     uint64_t timeout_ms);
 
+typedef struct {
+    uint8_t idx[32];
+} uint8_32_array_t;
+
+/** \brief
+ *  A public key.
+ */
+typedef struct PublicKey {
+    /** <No documentation available> */
+    uint8_32_array_t key;
+} PublicKey_t;
+
+/** \brief
+ *  Returns the `EndpointId` (public key) of the remote endpoint of this connection,
+ *  as authenticated during the QUIC handshake.
+ *
+ *  Result must be freed using `public_key_free`.
+ */
+PublicKey_t
+connection_remote_id (
+    Connection_t * const * conn);
+
 /** \brief
  *  Estimated roundtrip time for the current connection's selected path in milli seconds.
  *  Returns 0 if no path is selected.
@@ -345,18 +367,6 @@ endpoint_accept_any_cb (
     Endpoint_t * ep,
     void const * ctx,
     void (*cb)(void const *, EndpointResult_t, Vec_uint8_t, Connection_t *));
-
-typedef struct {
-    uint8_t idx[32];
-} uint8_32_array_t;
-
-/** \brief
- *  A public key.
- */
-typedef struct PublicKey {
-    /** <No documentation available> */
-    uint8_32_array_t key;
-} PublicKey_t;
 
 /** \brief
  *  Represents a valid URL.
