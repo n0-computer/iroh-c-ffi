@@ -19,7 +19,7 @@ required-features = ["headers"]  # Do not build unless generating headers.
 [dependencies]
 anyhow = "1"
 bytes = "1.10"
-iroh = "1.0.0"
+iroh = "1.6.0"
 iroh-tickets = "1.0.0"
 once_cell = "1.21"
 rand = "0.10"
