@@ -422,6 +422,19 @@ pub async fn connection_rtt(conn: &repr_c::Box<Connection>) -> u64 {
     })
 }
 
+/// Returns the `EndpointId` (public key) of the remote endpoint of this connection,
+/// as authenticated during the QUIC handshake.
+///
+/// Result must be freed using `public_key_free`.
+#[ffi_export(executor=tokio_executor)]
+pub async fn connection_remote_id(conn: &repr_c::Box<Connection>) -> crate::key::PublicKey {
+    ffi_await!(async move {
+        let c = conn.connection.read().await;
+        let c = c.as_ref().expect("connection not initialized");
+        c.remote_id().into()
+    })
+}
+
 /// Returns the ratio of lost packets to sent packets on the selected path.
 /// Returns 0.0 if no path is selected or no packets have been sent.
 #[ffi_export(executor=tokio_executor)]
@@ -1502,6 +1515,85 @@ mod tests {
 
         server_thread.join().unwrap();
         client_thread.join().unwrap();
+    }
+
+    #[test]
+    fn remote_id_matches_dialing_client() {
+        let alpn: vec::Vec<u8> = b"/cool/alpn/1".to_vec().into();
+        // create config
+        let mut config_server = endpoint_config_default();
+        endpoint_config_add_alpn(&mut config_server, alpn.as_ref());
+
+        let mut config_client = endpoint_config_default();
+        endpoint_config_add_alpn(&mut config_client, alpn.as_ref());
+
+        // The identity the client presents during the handshake.
+        let client_id = crate::key::secret_key_public(&config_client.secret_key);
+
+        let (s, r) = std::sync::mpsc::channel();
+
+        // setup server
+        let alpn_s = alpn.clone();
+        let server_thread = std::thread::spawn(move || {
+            // create iroh endpoint and bind
+            let ep = endpoint_default();
+            let bind_res = endpoint_bind(&config_server, None, None, &ep);
+            assert_eq!(bind_res, EndpointResult::Ok);
+
+            let mut addr = endpoint_addr_default();
+            let res = endpoint_addr(&ep, &mut addr);
+            assert_eq!(res, EndpointResult::Ok);
+
+            s.send(addr).unwrap();
+
+            // accept connection
+            println!("[s] accepting conn");
+            let conn = connection_default();
+            let accept_res = endpoint_accept(&ep, alpn_s.as_ref(), &conn);
+            assert_eq!(accept_res, EndpointResult::Ok);
+
+            // The accepted connection reports the dialing client's key.
+            assert_eq!(connection_remote_id(&conn), client_id);
+
+            println!("[s] closing connection");
+            connection_close(conn);
+            endpoint_close(ep);
+        });
+
+        // setup client
+        let client_thread = std::thread::spawn(move || {
+            // create iroh endpoint and bind
+            let ep = endpoint_default();
+            let bind_res = endpoint_bind(&config_client, None, None, &ep);
+            assert_eq!(bind_res, EndpointResult::Ok);
+
+            // wait for addr from server
+            let addr = r.recv().unwrap();
+            let server_id = addr.id.clone();
+
+            println!("[c] dialing");
+            // connect to server
+            let conn = connection_default();
+            let connect_res = endpoint_connect(&ep, alpn.as_ref(), addr, &conn);
+            assert_eq!(connect_res, EndpointResult::Ok);
+
+            // The dialed connection reports the server's key.
+            assert_eq!(connection_remote_id(&conn), server_id);
+
+            let closed_res = connection_closed(conn);
+            assert_eq!(closed_res, EndpointResult::Ok);
+            endpoint_close(ep);
+        });
+
+        // Join whichever side finishes first: a panic on either side then fails the test
+        // immediately, instead of leaving the other side blocked in accept or closed.
+        let mut threads = vec![server_thread, client_thread];
+        while !threads.is_empty() {
+            match threads.iter().position(|t| t.is_finished()) {
+                Some(i) => threads.swap_remove(i).join().unwrap(),
+                None => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
     }
 
     // NOTE: test_conn_type_cb was removed in iroh 0.96 as the Endpoint::conn_type method
